@@ -17,6 +17,9 @@ import (
 
 const ratingTimezoneName = "Europe/Berlin"
 
+// MonthlyRatingsAnnouncementHour is the Berlin hour at which the previous month's winners are announced on the first.
+const MonthlyRatingsAnnouncementHour = 21
+
 // ratingSessionParticipant is a participant's column in the ratings calendar.
 type ratingSessionParticipant struct {
 	ID   int64
@@ -52,44 +55,68 @@ func (h *Handlers) HandleRatingsCalendar(m *tgbotapi.Message) (tgbotapi.MessageC
 	return msg, nil
 }
 
-// BuildMonthlyRatingsWinnersAnnouncement renders the month-end digest on the last calendar day only.
+// SendMonthlyRatingsWinnersAnnouncement posts the previous month's results to the group when due.
+func (h *Handlers) SendMonthlyRatingsWinnersAnnouncement(now time.Time) (bool, error) {
+	if h.GroupID == 0 {
+		return false, nil
+	}
+	if h.Bot == nil {
+		return false, fmt.Errorf("bot not configured")
+	}
+	msg, ok, err := h.BuildMonthlyRatingsWinnersAnnouncement(now)
+	if err != nil || !ok {
+		return false, err
+	}
+	if _, err := h.Bot.Send(*msg); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// BuildMonthlyRatingsWinnersAnnouncement renders the previous month's digest
+// from 21:00 Berlin on the first of the new month.
 func (h *Handlers) BuildMonthlyRatingsWinnersAnnouncement(now time.Time) (*tgbotapi.MessageConfig, bool, error) {
-	normalizedNow := normalizeRatingDate(now)
-	if !isLastDayOfMonth(normalizedNow) {
+	localNow := now.In(ratingLocation())
+	if localNow.Day() != 1 || localNow.Hour() < MonthlyRatingsAnnouncementHour {
 		return nil, false, nil
 	}
+	month := time.Date(localNow.Year(), localNow.Month(), 0, 0, 0, 0, 0, time.UTC)
 
 	h.ratingsMu.Lock()
 	defer h.ratingsMu.Unlock()
 
-	totals, err := h.Store.GetMonthlyParticipantTotals(context.Background(), normalizedNow.Year(), normalizedNow.Month())
+	ctx := context.Background()
+	_, granted, err := h.Store.GetSviniyaMonthlyGrant(ctx, month.Year(), month.Month())
+	if err != nil {
+		return nil, false, err
+	}
+	if granted {
+		slog.Info("Skipping monthly rating results because the award was already recorded", "month", month.Format("January 2006"))
+		return nil, false, nil
+	}
+
+	totals, err := h.Store.GetMonthlyParticipantTotals(ctx, month.Year(), month.Month())
 	if err != nil {
 		return nil, false, err
 	}
 
 	if len(totals) > 0 {
 		winner := totals[0]
-		// Check if we've already granted a sviniya for this month
-		// Grant sviniya to winner atomically (checks, records, and adds balance in one transaction)
-		err := h.Store.GrantSviniyaForMonth(context.Background(), normalizedNow.Year(), normalizedNow.Month(), winner.ParticipantID)
-		if err != nil {
-			if errors.Is(err, store.ErrSviniyaAlreadyGranted) {
-				// Already granted for this month - log and continue
-				slog.Info(fmt.Sprintf("Sviniya already granted for %s %d, skipping duplicate grant",
-					normalizedNow.Month(), normalizedNow.Year()))
-			} else {
-				slog.Error("error granting sviniya to monthly rating winner", "winner", winner.ParticipantName, "err", err)
-				// Include a note in the announcement that sviniya grant failed
-				msg := tgbotapi.NewMessage(h.GroupID, formatMonthlyRatingsWinnersDigest(totals, normalizedNow, true))
-				return &msg, true, nil
-			}
-		} else {
+		err := h.Store.GrantSviniyaForMonth(ctx, month.Year(), month.Month(), winner.ParticipantID)
+		switch {
+		case errors.Is(err, store.ErrSviniyaAlreadyGranted):
+			return nil, false, nil
+		case err != nil:
+			slog.Error("error granting sviniya to monthly rating winner", "winner", winner.ParticipantName, "err", err)
+			msg := tgbotapi.NewMessage(h.GroupID, formatMonthlyRatingsWinnersDigest(totals, month, true))
+			return &msg, true, nil
+		default:
 			slog.Info(fmt.Sprintf("Granted 1 sviniya to %s for %s %d",
-				winner.ParticipantName, normalizedNow.Month(), normalizedNow.Year()))
+				winner.ParticipantName, month.Month(), month.Year()))
 		}
 	}
 
-	msg := tgbotapi.NewMessage(h.GroupID, formatMonthlyRatingsWinnersDigest(totals, normalizedNow, false))
+	msg := tgbotapi.NewMessage(h.GroupID, formatMonthlyRatingsWinnersDigest(totals, month, false))
 	return &msg, true, nil
 }
 
@@ -168,19 +195,17 @@ func mergeCalendarParticipants(participants []*store.User, ratings []*store.Part
 	return merged
 }
 
-func normalizeRatingDate(date time.Time) time.Time {
+func ratingLocation() *time.Location {
 	loc, err := time.LoadLocation(ratingTimezoneName)
 	if err != nil {
-		loc = time.UTC
+		return time.UTC
 	}
-
-	localDate := date.In(loc)
-	return time.Date(localDate.Year(), localDate.Month(), localDate.Day(), 0, 0, 0, 0, time.UTC)
+	return loc
 }
 
-func isLastDayOfMonth(date time.Time) bool {
-	normalized := normalizeRatingDate(date)
-	return normalized.AddDate(0, 0, 1).Month() != normalized.Month()
+func normalizeRatingDate(date time.Time) time.Time {
+	localDate := date.In(ratingLocation())
+	return time.Date(localDate.Year(), localDate.Month(), localDate.Day(), 0, 0, 0, 0, time.UTC)
 }
 
 func formatRatingsCalendar(participants []*store.User, ratings []*store.ParticipantDailyRating, now time.Time) string {
@@ -300,14 +325,12 @@ func formatDailyAndMonthlySummary(dailyRatings []*store.ParticipantDailyRating, 
 	return b.String()
 }
 
-func formatMonthlyRatingsWinnersDigest(totals []*store.ParticipantMonthlyTotal, now time.Time, sviniyaGrantFailed bool) string {
-	normalizedNow := normalizeRatingDate(now)
-
+func formatMonthlyRatingsWinnersDigest(totals []*store.ParticipantMonthlyTotal, month time.Time, sviniyaGrantFailed bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Monthly participant ratings for %s\n\n", normalizedNow.Format("January 2006"))
+	fmt.Fprintf(&b, "Monthly participant ratings for %s\n\n", month.Format("January 2006"))
 
 	if len(totals) == 0 {
-		b.WriteString("No participant ratings were recorded this month.")
+		b.WriteString("No participant ratings were recorded for " + month.Format("January 2006") + ".")
 		return b.String()
 	}
 

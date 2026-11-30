@@ -67,9 +67,9 @@ In the group the bot only reacts to messages addressed to it: an `@mention` (in 
 
 ## Daily Reports (merits and failures)
 
-Daily ratings come only from these reports. At 18:45 Berlin time every rating participant gets a DM asking for today's report of merits and failures. They can answer with voice messages (one or several) or text, and press ✅ Done. `/report` opens a report at any time during the day. The LLM reads the report together with what the bot knows (duty, completed and overdue chores) and proposes a score from 1 (behaved badly) to 5 (excellent day) with a short analysis. The admin gets it with ✅ Confirm N and a row of score buttons `1 2 3 4 5 5👂`: Confirm saves the proposal, a score button saves another score, and `5👂` gives 5 with an ear. The buttons stay, so a score can be changed later (until the month's results are out). Once everyone has a score for the day the usual daily summary is posted to the group (again after a change).
+Daily ratings come only from these reports. At 18:45 Berlin time every rating participant gets a DM asking for today's report of merits and failures. They can answer with voice messages (one or several) or text, and press ✅ Done. `/report` opens a report at any time during the day. The LLM reads the report together with what the bot knows (duty, completed and overdue chores) and proposes a score from 1 (behaved badly) to 5 (excellent day) with a short analysis. The admin gets it with ✅ Confirm N and a row of score buttons `1 2 3 4 5 5👂`: Confirm saves the proposal, a score button saves another score, and `5👂` gives 5 with an ear. The admin can use the buttons to add or change a score until 20:45 Berlin time on the first of the following month. Once everyone has a score for the day the usual daily summary is posted to the group (again after a change).
 
-At 20:45 Berlin time the bot sends the admin every report still open: started but never sent ones as they are, and for participants who told nothing a "no report" assessment (the LLM judges the day from the facts alone, or proposes 3 without an LLM), so everything can be confirmed before 21:00. Without an LLM a sent report comes without a proposal and the admin picks a score.
+At 20:45 Berlin time the bot sends the admin every report still open: started but never sent ones as they are, and for participants who told nothing a "no report" assessment (the LLM judges the day from the facts alone, or proposes 3 without an LLM). Without an LLM a sent report comes without a proposal and the admin picks a score.
 
 ## Running with Docker
 
@@ -159,7 +159,8 @@ DM messages remain verbose and friendly with full sentences.
 - Scores are given with the buttons under each participant's daily report (see Daily Reports): integers from 1 to 5, or `5👂` to award an ear for exceptional performance beyond the max score — the score counts as 5, but the ear is tracked and displayed separately.
 - Pressing another score later overwrites that day's rating instead of creating a duplicate.
 - `/ratings` shows the current month from day 1 through today, with missing scores displayed as `-` and ear-awarded scores displayed as `5e`.
-- At 21:00 Europe/Berlin on the last calendar day of the month, the bot posts the monthly participant totals and 1st, 2nd, and 3rd place winners to the group. The 1st place winner is automatically granted 1 sviniya.
+- At 21:00 Europe/Berlin on the first of the month, the bot posts the previous month's participant totals and 1st, 2nd, and 3rd place winners to the group. The 1st place winner is automatically granted 1 sviniya.
+- A month with an award already recorded under the earlier schedule stays closed during an upgrade.
 
 ### Interactive UX
 
