@@ -173,7 +173,7 @@ func TestDailyReportFlow(t *testing.T) {
 	h, ctx := env.h, context.Background()
 	require.NoError(t, env.store.SetSetting(ctx, store.SettingReportRules, "1. Будь добрее к нечищеным зубам."))
 
-	// 20:00: both participants (not the admin) are asked for a report.
+	// The scheduled request goes to both participants and skips the admin.
 	n, err := h.SendDailyReportRequests(ctx, TimeNow())
 	require.NoError(t, err)
 	assert.Equal(t, 2, n)

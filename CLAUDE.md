@@ -31,7 +31,7 @@ Media is turned into text and then handled exactly like a typed message (`intern
 
 ## Daily Reports (merits and failures)
 
-This is the **only** way daily ratings are given (the old 20:50 "reply with 3 numbers" prompt was removed; everything must be done before 21:00, when the children go to bed). At 20:00 Berlin (cron in `main.go`) `SendDailyReportRequests` DMs every rating participant (same set as `filterRatingParticipants`) asking for today's "report of merits and failures", to send by `ReportDeadline` (20:45). Code: `internal/telegram/handlers/daily_report.go`; table `daily_reports` (one row per participant per day; status `collecting` → `submitted` → `proposed` → `approved`; `rejected` only exists on old rows).
+This is the **only** way daily ratings are given (the old 20:50 "reply with 3 numbers" prompt was removed; everything must be done before 21:00, when the children go to bed). At 18:45 Berlin (cron in `main.go`) `SendDailyReportRequests` DMs every rating participant (same set as `filterRatingParticipants`) asking for today's "report of merits and failures", to send by `ReportDeadline` (20:45). Code: `internal/telegram/handlers/daily_report.go`; table `daily_reports` (one row per participant per day; status `collecting` → `submitted` → `proposed` → `approved`; `rejected` only exists on old rows).
 - Routing (`bot.go` → `handleMessage`, no active session): `HandleDailyReportMessage` takes a participant's private messages (typed, or voice already transcribed, see Voice Messages) **only while the report is `collecting`**; anything else falls through to the assistant. `/report` opens the report manually.
 - ✅ Done (`rep_done:<id>`, owner only) → `submitted` → `assessReport`: `llm.Client.AssessDailyReport` (prompt + `complete`, JSON `{score, analysis}`) gets the report plus facts (duty, chores completed today, pending/overdue chores). The admin gets the analysis with ✅ Confirm N (`rep_ok:<id>`) and a score row `1 2 3 4 5 5👂` (`rep_set:<id>:<1-5|5e>`), admin only (`reportScoreKeyboard`). Without an LLM (or on error) the report comes without a proposal and only the score row.
 - Confirm / a score button (`rateReport`) saves only that participant's score (`SaveParticipantRating`, with `HasEar` for 5👂 — this is how ears are given) and, once every participant is rated for the day, posts the usual daily + monthly summary to the group. The score row stays with the saved score marked (✓4), so the admin can change it; a change reposts the summary, the same score does not. Refused after 21:00 on the month's last day (winners already announced). `rep_no` (Reject on old messages) only re-shows the buttons.
@@ -220,7 +220,7 @@ All scheduled operations use Europe/Berlin timezone:
 - Daily assignment: 07:30 AM
 - Daily completion: 21:00 PM
 - Recurring and scheduled chores run every minute
-- Daily report requests: 20:00 PM (open and missing reports go to the admin at 20:45, to rate before 21:00)
+- Daily report requests at 18:45 (open and missing reports go to the admin at 20:45, to rate before 21:00)
 - Month-end rating winners: 21:00 PM on the last day
 
 ## Security Considerations
