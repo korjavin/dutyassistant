@@ -146,10 +146,14 @@ func TestMonthEndGradeAndWinnersAnnouncement(t *testing.T) {
 
 	env.now = first(20, 45)
 	env.tap(gradeAdmin, env.button) // The edit removes the score buttons at the cutoff.
+	_, reportID, _ := strings.Cut(env.approveButton, ":")
+	env.tap(gradeAdmin, "rep_no:"+reportID) // A legacy button cannot restore the score buttons.
 	edits := env.requests["editMessageText"]
-	require.Len(t, edits, 3)
-	assert.Contains(t, edits[2].Get("text"), "Scoring is closed for December 2026.")
-	assert.Empty(t, edits[2].Get("reply_markup"))
+	require.Len(t, edits, 4)
+	for _, edit := range edits[2:] {
+		assert.Contains(t, edit.Get("text"), "Scoring is closed for December 2026.")
+		assert.Empty(t, edit.Get("reply_markup"))
+	}
 	sent, err = send(env.now)
 	require.NoError(t, err)
 	require.False(t, sent)

@@ -259,12 +259,23 @@ func (h *Handlers) HandleReportCallback(q *tgbotapi.CallbackQuery) (tgbotapi.Cha
 		return nil, nil
 	}
 
-	switch action {
-	case reportCallbackDone:
+	if action == reportCallbackDone {
 		if q.From.ID != report.TelegramUserID {
 			return nil, nil
 		}
 		return h.submitReport(ctx, q, report), nil
+	}
+
+	h.ratingsMu.Lock()
+	defer h.ratingsMu.Unlock()
+	if !reportConfirmWindowOpen(report.ReportDate, TimeNow()) {
+		closed := fmt.Sprintf("Scoring is closed for %s.", report.ReportDate.Format("January 2006"))
+		edit := tgbotapi.NewEditMessageText(q.Message.Chat.ID, q.Message.MessageID, formatReportForAdmin(report, "\n\n⌛ "+closed))
+		edit.ParseMode = tgbotapi.ModeHTML
+		return withReportGradeFallback(q, edit, closed+" The score was not saved."), nil
+	}
+
+	switch action {
 	case reportCallbackApprove:
 		if report.ProposedScore == 0 {
 			return h.reportEdit(q, report, "", ""), nil
@@ -544,7 +555,7 @@ func withReportGradeFallback(q *tgbotapi.CallbackQuery, edit tgbotapi.EditMessag
 // rateReport saves the admin's score for the report's participant and day
 // (the proposed one, or another picked with the buttons) and posts the day's
 // summary to the group once everyone is rated. Pressing another score
-// later changes it.
+// later changes it. The caller holds ratingsMu and has checked the cutoff.
 func (h *Handlers) rateReport(ctx context.Context, q *tgbotapi.CallbackQuery, report *store.DailyReport, score int, hasEar bool) ReportGradeEdit {
 	name := html.EscapeString(report.UserName)
 	date := report.ReportDate.Format("2006-01-02")
@@ -554,18 +565,6 @@ func (h *Handlers) rateReport(ctx context.Context, q *tgbotapi.CallbackQuery, re
 		edit := h.reportEdit(q, report, "\n\nThis report is still being written.", "")
 		return withReportGradeFallback(q, edit, fmt.Sprintf("%s's report for %s is still being written. The score was not saved.", report.UserName, date))
 	}
-	h.ratingsMu.Lock()
-	defer h.ratingsMu.Unlock()
-
-	if !reportConfirmWindowOpen(report.ReportDate, TimeNow()) {
-		month := report.ReportDate.Format("January 2006")
-		closed := fmt.Sprintf("Scoring is closed for %s.", month)
-		e := tgbotapi.NewEditMessageText(q.Message.Chat.ID, q.Message.MessageID, formatReportForAdmin(report,
-			"\n\n⌛ "+closed))
-		e.ParseMode = tgbotapi.ModeHTML
-		return withReportGradeFallback(q, e, closed+" The score was not saved.")
-	}
-
 	previous, err := h.dayRating(ctx, report.UserID, report.ReportDate)
 	if err != nil {
 		slog.Error(fmt.Sprintf("[Report] Failed to load the rating of report %d: %v", report.ID, err))
