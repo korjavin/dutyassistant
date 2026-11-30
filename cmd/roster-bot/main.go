@@ -197,7 +197,7 @@ func main() {
 	slog.Info("  1. Every minute - Assign recurring and scheduled chores")
 	slog.Info("  2. Daily at 07:30 Berlin - Assign today's duty and send notifications")
 	slog.Info("  3. Daily at 21:00 Berlin - Mark today's duty as completed")
-	slog.Info("  4. Daily at 20:00 Berlin - Ask participants for their daily report")
+	slog.Info("  4. Daily at 18:45 Berlin - Ask participants for their daily report")
 	slog.Info("  5. Daily at 20:45 Berlin - Send the admin open and missing daily reports to rate")
 	slog.Info("  6. Daily at 21:00 Berlin - Publish month-end participant rating winners on the last calendar day")
 	slog.Info(fmt.Sprintf("Current Berlin time: %s", time.Now().In(c.Location()).Format("2006-01-02 15:04:05 MST")))
@@ -298,9 +298,9 @@ func newCron(
 		return nil, fmt.Errorf("failed to schedule daily completion job: %w", err)
 	}
 
-	// Daily at 20:00 Berlin - Ask participants for their report of merits and failures
-	_, err = c.AddFunc("0 20 * * *", func() {
-		slog.Info("Running daily report requests (20:00 Berlin)", slog.String("component", "cron"))
+	// Daily at 18:45 Berlin - Ask participants for their report of merits and failures
+	_, err = c.AddFunc("45 18 * * *", func() {
+		slog.Info("Running daily report requests (18:45 Berlin)", slog.String("component", "cron"))
 		if adminID == 0 {
 			slog.Info("Daily report requests skipped: ADMIN_ID is not configured", slog.String("component", "cron"))
 			return

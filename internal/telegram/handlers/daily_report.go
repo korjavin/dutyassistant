@@ -15,7 +15,7 @@ import (
 	"github.com/korjavin/dutyassistant/internal/store"
 )
 
-// Daily reports of merits and failures: at 20:00 participants are asked (in
+// Daily reports of merits and failures: at 18:45 Berlin participants are asked (in
 // a DM) to tell what they did today, by voice or text. When they press Done
 // (or at 20:45 for everyone else, with or without a report), the LLM
 // proposes a score 1-5 with a short analysis and the admin confirms it or
