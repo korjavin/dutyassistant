@@ -13,7 +13,6 @@ Duty Assistant Bot is a Telegram bot designed to help manage on-call duty roster
 *   **Admin Commands**: Full duty management with button-based UX
 *   **Off-Duty Periods**: Temporary exclusion from duty rotation with queue freezing
 *   **User Management**: Toggle active/inactive status via buttons
-*   **Weekly Statistics**: Automated weekly reports every Sunday at 21:10 PM
 *   **Monthly Participant Ratings**: Daily admin scoring prompt with optional "5e" ear award, month-to-date rating calendar, and month-end winners announcement with ear counts
 *   **Sviniya Award System**: Monthly rating winner automatically receives 1 sviniya, users can spend sviniyas with LLM-generated announcements, admins can manage balances
 *   **Web Interface**: View duty schedule and queue status in browser
@@ -125,7 +124,6 @@ Channel announcements use concise one-liner formats to reduce noise:
 - Chore assignments: `🎯 <b>User</b>: <i>Description</i>`
 - Chore completions: `✅ <b>User</b> completed: <i>Description</i>`
 - Overdue report (admin `/overdue` on demand): `⚠️ Overdue chores:` with compact category headers
-- Weekly stats: `N. Name — X done` (one line per user)
 
 DM messages remain verbose and friendly with full sentences.
 
@@ -281,12 +279,6 @@ Permanently toggle a user between active and inactive status.
 | Off-Duty (temp) | ❌ No | ⏸️ Frozen | ✅ Yes (marked) | ✅ Yes |
 | Inactive (perm) | ❌ No | ❌ No | ❌ No | ❌ No |
 | Admin | ❌ No (default) | ✅ Yes | ✅ Yes (if assigned) | ✅ Yes (if assigned) |
-
-## Weekly Statistics
-
-### Sunday 21:10 PM - Weekly Report (Berlin Time)
-The bot sends a summary showing duty statistics for the past week.
-Only includes users who had **at least 1 completed duty** during the past week. Counts all assignment types (voluntary, admin, round-robin).
 
 ## Contribution
 

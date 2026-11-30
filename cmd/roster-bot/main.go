@@ -184,141 +184,23 @@ func main() {
 
 	// Initialize cron scheduler for scheduled jobs (all times in Europe/Berlin)
 	slog.Info("Initializing cron scheduler...")
-	berlinLoc, err := time.LoadLocation("Europe/Berlin")
+	c, err := newCron(sched, store, llmClient, bot, telegramHandlers, adminID, dishGroupID)
 	if err != nil {
-		slog.Error(fmt.Sprintf("Failed to load Europe/Berlin timezone: %v", err))
-		os.Exit(1)
-	}
-	c := cron.New(cron.WithLocation(berlinLoc))
-
-	// Every minute - assign recurring and scheduled chores whose run time has come
-	_, err = c.AddFunc("* * * * *", func() {
-		if err := telegramHandlers.ProcessRecurringChores(context.Background()); err != nil {
-			slog.Error(fmt.Sprintf("ERROR: Failed to process recurring chores: %v", err), slog.String("component", "cron"))
-		}
-	})
-	if err != nil {
-		slog.Error(fmt.Sprintf("Failed to schedule recurring chores job: %v", err))
-		os.Exit(1)
-	}
-
-	// Daily at 07:30 AM Berlin - Assign today's duty
-	_, err = c.AddFunc("30 7 * * *", func() {
-		runMorningDuty(context.Background(), sched.AssignTodaysDutyWithQueueStatus, store, llmClient, bot.SendMessageHTML, dishGroupID, berlinLoc)
-	})
-	if err != nil {
-		slog.Error(fmt.Sprintf("Failed to schedule daily assignment job: %v", err))
-		os.Exit(1)
-	}
-
-	// Daily at 21:00 PM Berlin - Mark duty as completed
-	_, err = c.AddFunc("0 21 * * *", func() {
-		slog.Info("Running daily duty completion (21:00 PM Berlin)", slog.String("component", "cron"))
-		err := sched.CompleteTodaysDuty(context.Background())
-		if err != nil {
-			slog.Error(fmt.Sprintf("Error completing today's duty: %v", err), slog.String("component", "cron"))
-		} else {
-			slog.Info("Successfully marked today's duty as completed", slog.String("component", "cron"))
-		}
-	})
-	if err != nil {
-		slog.Error(fmt.Sprintf("Failed to schedule daily completion job: %v", err))
-		os.Exit(1)
-	}
-
-	// Daily at 20:00 Berlin - Ask participants for their report of merits and failures
-	_, err = c.AddFunc("0 20 * * *", func() {
-		slog.Info("Running daily report requests (20:00 Berlin)", slog.String("component", "cron"))
-		if adminID == 0 {
-			slog.Info("Daily report requests skipped: ADMIN_ID is not configured", slog.String("component", "cron"))
-			return
-		}
-		n, err := telegramHandlers.SendDailyReportRequests(context.Background(), time.Now().In(berlinLoc))
-		if err != nil {
-			slog.Error(fmt.Sprintf("ERROR: Failed to send daily report requests: %v", err), slog.String("component", "cron"))
-			return
-		}
-		slog.Info(fmt.Sprintf("Sent %d daily report request(s)", n), slog.String("component", "cron"))
-	})
-	if err != nil {
-		slog.Error(fmt.Sprintf("Failed to schedule daily report requests job: %v", err))
-		os.Exit(1)
-	}
-
-	// Daily at 20:45 Berlin (handlers.ReportDeadline) - Send the admin every
-	// report still open, and a "no report" assessment for those who sent
-	// nothing, so all ratings can be confirmed before 21:00
-	_, err = c.AddFunc("45 20 * * *", func() {
-		n, err := telegramHandlers.FinalizeDailyReports(context.Background(), time.Now().In(berlinLoc))
-		if err != nil {
-			slog.Error(fmt.Sprintf("ERROR: Failed to finalize daily reports: %v", err), slog.String("component", "cron"))
-			return
-		}
-		slog.Info(fmt.Sprintf("Finalized %d unsent daily report(s) (20:45 Berlin)", n), slog.String("component", "cron"))
-	})
-	if err != nil {
-		slog.Error(fmt.Sprintf("Failed to schedule daily report finalization job: %v", err))
-		os.Exit(1)
-	}
-
-	// Daily at 21:00 Berlin - On the last calendar day, publish the monthly participant rating winners
-	_, err = c.AddFunc("0 21 * * *", func() {
-		slog.Info("Checking month-end participant ratings announcement (21:00 Berlin)", slog.String("component", "cron"))
-
-		if dishGroupID == 0 {
-			slog.Info("Month-end participant ratings announcement skipped: DISH_GROUP is not configured", slog.String("component", "cron"))
-			return
-		}
-
-		msg, ok, err := telegramHandlers.BuildMonthlyRatingsWinnersAnnouncement(time.Now().In(berlinLoc))
-		if err != nil {
-			slog.Error(fmt.Sprintf("ERROR: Failed to build month-end participant ratings announcement: %v", err), slog.String("component", "cron"))
-			return
-		}
-		if !ok {
-			slog.Info("Month-end participant ratings announcement skipped: today is not the last calendar day of the month", slog.String("component", "cron"))
-			return
-		}
-
-		if _, err := bot.API().Send(*msg); err != nil {
-			slog.Error(fmt.Sprintf("ERROR: Failed to send month-end participant ratings announcement to group %d: %v", dishGroupID, err), slog.String("component", "cron"))
-			return
-		}
-
-		slog.Info(fmt.Sprintf("Successfully sent month-end participant ratings announcement to group %d", dishGroupID), slog.String("component", "cron"))
-	})
-	if err != nil {
-		slog.Error(fmt.Sprintf("Failed to schedule month-end participant ratings announcement job: %v", err))
-		os.Exit(1)
-	}
-
-	// Sunday at 21:10 PM Berlin - Send weekly stats
-	_, err = c.AddFunc("10 21 * * 0", func() {
-		slog.Info("Running weekly stats (Sunday 21:10 PM Berlin)", slog.String("component", "cron"))
-		err := notification.SendWeeklyChoreStats(context.Background(), bot.API(), store, dishGroupID)
-		if err != nil {
-			slog.Error(fmt.Sprintf("Error sending weekly chore stats: %v", err), slog.String("component", "cron"))
-		} else {
-			slog.Info("Successfully sent weekly chore stats", slog.String("component", "cron"))
-		}
-		slog.Info("Weekly stats job executed", slog.String("component", "cron"))
-	})
-	if err != nil {
-		slog.Error(fmt.Sprintf("Failed to schedule weekly stats job: %v", err))
+		slog.Error(err.Error())
 		os.Exit(1)
 	}
 
 	// Start cron scheduler
 	c.Start()
 	slog.Info("═══════════════════════════════════════════════════════════")
-	slog.Info("Cron scheduler started with 6 jobs:")
-	slog.Info("  1. Daily at 07:30 AM Berlin - Assign today's duty and send notifications")
-	slog.Info("  2. Daily at 21:00 PM Berlin - Mark today's duty as completed")
-	slog.Info("  3. Daily at 20:00 PM Berlin - Ask participants for their daily report")
-	slog.Info("  4. Daily at 20:45 PM Berlin - Send the admin open and missing daily reports to rate")
-	slog.Info("  5. Daily at 21:00 PM Berlin - Publish month-end participant rating winners on the last calendar day")
-	slog.Info("  6. Sunday at 21:10 PM Berlin - Send weekly stats")
-	slog.Info(fmt.Sprintf("Current Berlin time: %s", time.Now().In(berlinLoc).Format("2006-01-02 15:04:05 MST")))
+	slog.Info(fmt.Sprintf("Cron scheduler started with %d jobs", len(c.Entries())))
+	slog.Info("  1. Every minute - Assign recurring and scheduled chores")
+	slog.Info("  2. Daily at 07:30 Berlin - Assign today's duty and send notifications")
+	slog.Info("  3. Daily at 21:00 Berlin - Mark today's duty as completed")
+	slog.Info("  4. Daily at 20:00 Berlin - Ask participants for their daily report")
+	slog.Info("  5. Daily at 20:45 Berlin - Send the admin open and missing daily reports to rate")
+	slog.Info("  6. Daily at 21:00 Berlin - Publish month-end participant rating winners on the last calendar day")
+	slog.Info(fmt.Sprintf("Current Berlin time: %s", time.Now().In(c.Location()).Format("2006-01-02 15:04:05 MST")))
 	slog.Info("═══════════════════════════════════════════════════════════")
 
 	// Initialize HTTP server with Gin
@@ -368,6 +250,118 @@ func main() {
 	botCancel()
 
 	slog.Info("Roster Bot stopped")
+}
+
+func newCron(
+	sched *scheduler.Scheduler,
+	db morningDutyStore,
+	llmClient *llm.Client,
+	bot *telegram.Bot,
+	telegramHandlers *handlers.Handlers,
+	adminID, dishGroupID int64,
+) (*cron.Cron, error) {
+	berlinLoc, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		return nil, fmt.Errorf("failed to load Europe/Berlin timezone: %w", err)
+	}
+	c := cron.New(cron.WithLocation(berlinLoc))
+
+	// Every minute - assign recurring and scheduled chores whose run time has come
+	_, err = c.AddFunc("* * * * *", func() {
+		if err := telegramHandlers.ProcessRecurringChores(context.Background()); err != nil {
+			slog.Error(fmt.Sprintf("ERROR: Failed to process recurring chores: %v", err), slog.String("component", "cron"))
+		}
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to schedule recurring chores job: %w", err)
+	}
+
+	// Daily at 07:30 AM Berlin - Assign today's duty
+	_, err = c.AddFunc("30 7 * * *", func() {
+		runMorningDuty(context.Background(), sched.AssignTodaysDutyWithQueueStatus, db, llmClient, bot.SendMessageHTML, dishGroupID, berlinLoc)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to schedule daily assignment job: %w", err)
+	}
+
+	// Daily at 21:00 PM Berlin - Mark duty as completed
+	_, err = c.AddFunc("0 21 * * *", func() {
+		slog.Info("Running daily duty completion (21:00 PM Berlin)", slog.String("component", "cron"))
+		err := sched.CompleteTodaysDuty(context.Background())
+		if err != nil {
+			slog.Error(fmt.Sprintf("Error completing today's duty: %v", err), slog.String("component", "cron"))
+		} else {
+			slog.Info("Successfully marked today's duty as completed", slog.String("component", "cron"))
+		}
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to schedule daily completion job: %w", err)
+	}
+
+	// Daily at 20:00 Berlin - Ask participants for their report of merits and failures
+	_, err = c.AddFunc("0 20 * * *", func() {
+		slog.Info("Running daily report requests (20:00 Berlin)", slog.String("component", "cron"))
+		if adminID == 0 {
+			slog.Info("Daily report requests skipped: ADMIN_ID is not configured", slog.String("component", "cron"))
+			return
+		}
+		n, err := telegramHandlers.SendDailyReportRequests(context.Background(), time.Now().In(berlinLoc))
+		if err != nil {
+			slog.Error(fmt.Sprintf("ERROR: Failed to send daily report requests: %v", err), slog.String("component", "cron"))
+			return
+		}
+		slog.Info(fmt.Sprintf("Sent %d daily report request(s)", n), slog.String("component", "cron"))
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to schedule daily report requests job: %w", err)
+	}
+
+	// Daily at 20:45 Berlin (handlers.ReportDeadline) - Send the admin every
+	// report still open, and a "no report" assessment for those who sent
+	// nothing, so all ratings can be confirmed before 21:00
+	_, err = c.AddFunc("45 20 * * *", func() {
+		n, err := telegramHandlers.FinalizeDailyReports(context.Background(), time.Now().In(berlinLoc))
+		if err != nil {
+			slog.Error(fmt.Sprintf("ERROR: Failed to finalize daily reports: %v", err), slog.String("component", "cron"))
+			return
+		}
+		slog.Info(fmt.Sprintf("Finalized %d unsent daily report(s) (20:45 Berlin)", n), slog.String("component", "cron"))
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to schedule daily report finalization job: %w", err)
+	}
+
+	// Daily at 21:00 Berlin - On the last calendar day, publish the monthly participant rating winners
+	_, err = c.AddFunc("0 21 * * *", func() {
+		slog.Info("Checking month-end participant ratings announcement (21:00 Berlin)", slog.String("component", "cron"))
+
+		if dishGroupID == 0 {
+			slog.Info("Month-end participant ratings announcement skipped: DISH_GROUP is not configured", slog.String("component", "cron"))
+			return
+		}
+
+		msg, ok, err := telegramHandlers.BuildMonthlyRatingsWinnersAnnouncement(time.Now().In(berlinLoc))
+		if err != nil {
+			slog.Error(fmt.Sprintf("ERROR: Failed to build month-end participant ratings announcement: %v", err), slog.String("component", "cron"))
+			return
+		}
+		if !ok {
+			slog.Info("Month-end participant ratings announcement skipped: today is not the last calendar day of the month", slog.String("component", "cron"))
+			return
+		}
+
+		if _, err := bot.API().Send(*msg); err != nil {
+			slog.Error(fmt.Sprintf("ERROR: Failed to send month-end participant ratings announcement to group %d: %v", dishGroupID, err), slog.String("component", "cron"))
+			return
+		}
+
+		slog.Info(fmt.Sprintf("Successfully sent month-end participant ratings announcement to group %d", dishGroupID), slog.String("component", "cron"))
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to schedule month-end participant ratings announcement job: %w", err)
+	}
+
+	return c, nil
 }
 
 func getEnv(key, defaultValue string) string {
