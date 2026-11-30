@@ -207,6 +207,12 @@ func newDelayedGradeTest(t *testing.T, monthEnd bool) *delayedGradeTest {
 	return env
 }
 
+// telegramResponse follows the Telegram Bot API response envelope and result
+// types for sending messages, editing them, and acknowledging callbacks.
+// https://core.telegram.org/bots/api#making-requests
+// https://core.telegram.org/bots/api#sendmessage
+// https://core.telegram.org/bots/api#editmessagetext
+// https://core.telegram.org/bots/api#answercallbackquery
 func (e *delayedGradeTest) telegramResponse(req *http.Request) *http.Response {
 	method := path.Base(req.URL.Path)
 	_ = req.ParseForm()
