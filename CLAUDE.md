@@ -222,6 +222,7 @@ All scheduled operations use Europe/Berlin timezone:
 - Recurring and scheduled chores run every minute
 - Daily report requests at 18:45 (open and missing reports go to the admin at 20:45)
 - Previous month's scoring closes at 20:45 on the first of the month. The bot publishes the winners at 21:00 that evening.
+- If the earlier schedule already recorded a monthly award, the bot keeps grading closed and skips the announcement for that month.
 
 ## Security Considerations
 

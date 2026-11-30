@@ -85,28 +85,32 @@ func (h *Handlers) BuildMonthlyRatingsWinnersAnnouncement(now time.Time) (*tgbot
 	h.ratingsMu.Lock()
 	defer h.ratingsMu.Unlock()
 
-	totals, err := h.Store.GetMonthlyParticipantTotals(context.Background(), month.Year(), month.Month())
+	ctx := context.Background()
+	_, granted, err := h.Store.GetSviniyaMonthlyGrant(ctx, month.Year(), month.Month())
+	if err != nil {
+		return nil, false, err
+	}
+	if granted {
+		slog.Info("Skipping monthly rating results because the award was already recorded", "month", month.Format("January 2006"))
+		return nil, false, nil
+	}
+
+	totals, err := h.Store.GetMonthlyParticipantTotals(ctx, month.Year(), month.Month())
 	if err != nil {
 		return nil, false, err
 	}
 
 	if len(totals) > 0 {
 		winner := totals[0]
-		// Check if we've already granted a sviniya for this month
-		// Grant sviniya to winner atomically (checks, records, and adds balance in one transaction)
-		err := h.Store.GrantSviniyaForMonth(context.Background(), month.Year(), month.Month(), winner.ParticipantID)
-		if err != nil {
-			if errors.Is(err, store.ErrSviniyaAlreadyGranted) {
-				// Already granted for this month - log and continue
-				slog.Info(fmt.Sprintf("Sviniya already granted for %s %d, skipping duplicate grant",
-					month.Month(), month.Year()))
-			} else {
-				slog.Error("error granting sviniya to monthly rating winner", "winner", winner.ParticipantName, "err", err)
-				// Include a note in the announcement that sviniya grant failed
-				msg := tgbotapi.NewMessage(h.GroupID, formatMonthlyRatingsWinnersDigest(totals, month, true))
-				return &msg, true, nil
-			}
-		} else {
+		err := h.Store.GrantSviniyaForMonth(ctx, month.Year(), month.Month(), winner.ParticipantID)
+		switch {
+		case errors.Is(err, store.ErrSviniyaAlreadyGranted):
+			return nil, false, nil
+		case err != nil:
+			slog.Error("error granting sviniya to monthly rating winner", "winner", winner.ParticipantName, "err", err)
+			msg := tgbotapi.NewMessage(h.GroupID, formatMonthlyRatingsWinnersDigest(totals, month, true))
+			return &msg, true, nil
+		default:
 			slog.Info(fmt.Sprintf("Granted 1 sviniya to %s for %s %d",
 				winner.ParticipantName, month.Month(), month.Year()))
 		}

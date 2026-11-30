@@ -178,6 +178,47 @@ func TestMonthEndGradeAndWinnersAnnouncement(t *testing.T) {
 	assert.False(t, granted)
 }
 
+func TestMonthEndGradingAndAnnouncementSkipPreviouslyAwardedMonth(t *testing.T) {
+	env := newDelayedGradeTest(t, true)
+	ctx := t.Context()
+	berlin := env.issued.Location()
+	previousWinner := &store.User{TelegramUserID: 789, FirstName: "Petya", IsActive: true}
+	require.NoError(t, env.store.CreateUser(ctx, previousWinner))
+	require.NoError(t, env.store.SaveParticipantRating(ctx, &store.ParticipantDailyRating{
+		ParticipantID: previousWinner.ID, RatingDate: env.issued, Score: 4,
+	}))
+	require.NoError(t, env.store.SaveParticipantRating(ctx, &store.ParticipantDailyRating{
+		ParticipantID: env.participant.ID, RatingDate: env.issued, Score: 3,
+	}))
+	// The old last-day 21:00 job granted Petya the award before the rollout.
+	require.NoError(t, env.store.GrantSviniyaForMonth(ctx, 2026, time.December, previousWinner.ID))
+
+	env.now = time.Date(2026, time.December, 31, 21, 0, 0, 0, berlin)
+	env.tap(gradeAdmin, env.earButton) // A score of five would change the winner.
+	env.now = time.Date(2027, time.January, 1, 20, 44, 0, 0, berlin)
+	env.tap(gradeAdmin, env.approveButton)
+	edits := env.requests["editMessageText"]
+	require.Len(t, edits, 2)
+	for _, edit := range edits {
+		assert.Contains(t, edit.Get("text"), "Scoring is closed for December 2026.")
+		assert.Empty(t, edit.Get("reply_markup"))
+	}
+
+	sent, err := env.bot.handlers.SendMonthlyRatingsWinnersAnnouncement(time.Date(2027, time.January, 1, 21, 0, 0, 0, berlin))
+	require.NoError(t, err)
+	assert.False(t, sent)
+	assert.Empty(t, env.messagesTo(gradeGroup))
+	totals, err := env.store.GetMonthlyParticipantTotals(ctx, 2026, time.December)
+	require.NoError(t, err)
+	require.Len(t, totals, 2)
+	assert.Equal(t, previousWinner.ID, totals[0].ParticipantID)
+	assert.Equal(t, 3, totals[1].TotalScore)
+	assert.Zero(t, totals[1].EarCount)
+	balance, err := env.store.GetSviniyaBalance(ctx, previousWinner.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 1, balance.Balance)
+}
+
 func TestReportGradeCallbackValidation(t *testing.T) {
 	env := newDelayedGradeTest(t, false)
 	id := strings.Split(env.button, ":")[1]

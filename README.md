@@ -160,6 +160,7 @@ DM messages remain verbose and friendly with full sentences.
 - Pressing another score later overwrites that day's rating instead of creating a duplicate.
 - `/ratings` shows the current month from day 1 through today, with missing scores displayed as `-` and ear-awarded scores displayed as `5e`.
 - At 21:00 Europe/Berlin on the first of the month, the bot posts the previous month's participant totals and 1st, 2nd, and 3rd place winners to the group. The 1st place winner is automatically granted 1 sviniya.
+- A month with an award already recorded under the earlier schedule stays closed during an upgrade.
 
 ### Interactive UX
 

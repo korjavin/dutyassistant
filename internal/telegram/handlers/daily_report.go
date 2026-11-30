@@ -268,7 +268,12 @@ func (h *Handlers) HandleReportCallback(q *tgbotapi.CallbackQuery) (tgbotapi.Cha
 
 	h.ratingsMu.Lock()
 	defer h.ratingsMu.Unlock()
-	if !reportConfirmWindowOpen(report.ReportDate, TimeNow()) {
+	open, err := h.reportConfirmWindowOpen(ctx, report.ReportDate, TimeNow())
+	if err != nil {
+		slog.Error("[Report] Failed to check the monthly award before grading", "report", report.ID, "err", err)
+		return h.reportGradeSaveFailure(q, report, report.ReportDate.Format(time.DateOnly)), nil
+	}
+	if !open {
 		closed := fmt.Sprintf("Scoring is closed for %s.", report.ReportDate.Format("January 2006"))
 		edit := tgbotapi.NewEditMessageText(q.Message.Chat.ID, q.Message.MessageID, formatReportForAdmin(report, "\n\n⌛ "+closed))
 		edit.ParseMode = tgbotapi.ModeHTML
@@ -616,12 +621,21 @@ func (h *Handlers) dayRating(ctx context.Context, participantID int64, date time
 }
 
 // reportConfirmWindowOpen keeps a month's reports gradable until the next
-// month's first daily report finalization.
-func reportConfirmWindowOpen(date, now time.Time) bool {
+// month's first daily report finalization, unless the old schedule already
+// recorded an award for that month.
+func (h *Handlers) reportConfirmWindowOpen(ctx context.Context, date, now time.Time) (bool, error) {
 	loc := ratingLocation()
 	day := date.In(loc)
 	cutoff := time.Date(day.Year(), day.Month()+1, 1, ReportDeadlineHour, ReportDeadlineMinute, 0, 0, loc)
-	return now.Before(cutoff)
+	if !now.Before(cutoff) {
+		return false, nil
+	}
+	oldCutoff := time.Date(day.Year(), day.Month()+1, 0, MonthlyRatingsAnnouncementHour, 0, 0, 0, loc)
+	if now.Before(oldCutoff) {
+		return true, nil
+	}
+	_, granted, err := h.Store.GetSviniyaMonthlyGrant(ctx, day.Year(), day.Month())
+	return !granted && err == nil, err
 }
 
 // announceRatingsIfComplete posts the daily and monthly summary to the group

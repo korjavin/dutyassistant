@@ -522,6 +522,9 @@ func TestFinalizeDailyReports_MissingReportWithoutLLM(t *testing.T) {
 func TestReportConfirmWindowOpen(t *testing.T) {
 	berlin, err := time.LoadLocation(ratingTimezoneName)
 	require.NoError(t, err)
+	st, err := sqlite.New(t.Context(), ":memory:")
+	require.NoError(t, err)
+	h := &Handlers{Store: st}
 	for _, cutoff := range []time.Time{
 		time.Date(2026, time.April, 1, 20, 45, 0, 0, berlin),
 		time.Date(2027, time.January, 1, 20, 45, 0, 0, berlin),
@@ -530,10 +533,16 @@ func TestReportConfirmWindowOpen(t *testing.T) {
 			lastDay := normalizeRatingDate(cutoff.AddDate(0, 0, -1))
 			firstDay := time.Date(lastDay.Year(), lastDay.Month(), 1, 0, 0, 0, 0, time.UTC)
 			for _, reportDay := range []time.Time{firstDay, lastDay} {
-				assert.True(t, reportConfirmWindowOpen(reportDay, cutoff.Add(-time.Nanosecond).UTC()))
-				assert.False(t, reportConfirmWindowOpen(reportDay, cutoff.UTC()))
+				open, err := h.reportConfirmWindowOpen(t.Context(), reportDay, cutoff.Add(-time.Nanosecond).UTC())
+				require.NoError(t, err)
+				assert.True(t, open)
+				open, err = h.reportConfirmWindowOpen(t.Context(), reportDay, cutoff.UTC())
+				require.NoError(t, err)
+				assert.False(t, open)
 			}
-			assert.True(t, reportConfirmWindowOpen(normalizeRatingDate(cutoff), cutoff.UTC()))
+			open, err := h.reportConfirmWindowOpen(t.Context(), normalizeRatingDate(cutoff), cutoff.UTC())
+			require.NoError(t, err)
+			assert.True(t, open)
 		})
 	}
 }

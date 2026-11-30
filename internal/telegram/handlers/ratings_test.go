@@ -235,6 +235,7 @@ func TestBuildMonthlyRatingsWinnersAnnouncement_PreviousMonthFormatting(t *testi
 		{ParticipantID: 13, ParticipantName: "Dan", TotalScore: 6, DaysRated: 2},
 	}
 
+	mockStore.On("GetSviniyaMonthlyGrant", mock.Anything, 2026, time.March).Return(int64(0), false, nil).Once()
 	mockStore.On("GetMonthlyParticipantTotals", mock.Anything, 2026, time.March).Return(totals, nil).Once()
 	mockStore.On("GrantSviniyaForMonth", mock.Anything, 2026, time.March, int64(10)).Return(nil).Once()
 
@@ -276,6 +277,7 @@ func TestBuildMonthlyRatingsWinnersAnnouncement_OnlyFirstEvening(t *testing.T) {
 func TestBuildMonthlyRatingsWinnersAnnouncement_NoRatings(t *testing.T) {
 	mockStore := new(mocks.MockStore)
 	h := NewWithAdminID(mockStore, nil, -1001, 123, nil)
+	mockStore.On("GetSviniyaMonthlyGrant", mock.Anything, 2026, time.December).Return(int64(0), false, nil).Once()
 	mockStore.On("GetMonthlyParticipantTotals", mock.Anything, 2026, time.December).Return(nil, nil).Once()
 
 	msg, ok, err := h.BuildMonthlyRatingsWinnersAnnouncement(time.Date(2027, time.January, 1, 20, 0, 0, 0, time.UTC))
@@ -365,6 +367,7 @@ func TestBuildMonthlyRatingsWinnersAnnouncement_GrantsSviniyaToWinner(t *testing
 		{ParticipantID: 12, ParticipantName: "Cara", TotalScore: 8, DaysRated: 3},
 	}
 
+	mockStore.On("GetSviniyaMonthlyGrant", mock.Anything, 2026, time.March).Return(int64(0), false, nil).Once()
 	mockStore.On("GetMonthlyParticipantTotals", mock.Anything, 2026, time.March).Return(totals, nil).Once()
 	mockStore.On("GrantSviniyaForMonth", mock.Anything, 2026, time.March, int64(10)).Return(nil).Once()
 
@@ -390,6 +393,7 @@ func TestBuildMonthlyRatingsWinnersAnnouncement_ToleratesStoreError(t *testing.T
 		{ParticipantID: 12, ParticipantName: "Cara", TotalScore: 8, DaysRated: 3},
 	}
 
+	mockStore.On("GetSviniyaMonthlyGrant", mock.Anything, 2026, time.March).Return(int64(0), false, nil).Once()
 	mockStore.On("GetMonthlyParticipantTotals", mock.Anything, 2026, time.March).Return(totals, nil).Once()
 	mockStore.On("GrantSviniyaForMonth", mock.Anything, 2026, time.March, int64(10)).Return(assert.AnError).Once()
 
@@ -404,7 +408,7 @@ func TestBuildMonthlyRatingsWinnersAnnouncement_ToleratesStoreError(t *testing.T
 	mockStore.AssertExpectations(t)
 }
 
-func TestBuildMonthlyRatingsWinnersAnnouncement_Idempotent(t *testing.T) {
+func TestBuildMonthlyRatingsWinnersAnnouncement_GrantRecordedDuringBuild(t *testing.T) {
 	mockStore := new(mocks.MockStore)
 	h := NewWithAdminID(mockStore, nil, -1001, 123, nil)
 
@@ -415,18 +419,15 @@ func TestBuildMonthlyRatingsWinnersAnnouncement_Idempotent(t *testing.T) {
 		{ParticipantID: 12, ParticipantName: "Cara", TotalScore: 8, DaysRated: 3},
 	}
 
-	// Simulate that the sviniya was already granted for this month
-	// GrantSviniyaForMonth will return ErrSviniyaAlreadyGranted to test idempotent path
+	// Another announcement records the grant after this build checks for it.
+	mockStore.On("GetSviniyaMonthlyGrant", mock.Anything, 2026, time.March).Return(int64(0), false, nil).Once()
 	mockStore.On("GetMonthlyParticipantTotals", mock.Anything, 2026, time.March).Return(totals, nil).Once()
 	mockStore.On("GrantSviniyaForMonth", mock.Anything, 2026, time.March, int64(10)).Return(store.ErrSviniyaAlreadyGranted).Once()
 
 	msg, ok, err := h.BuildMonthlyRatingsWinnersAnnouncement(now)
 	assert.NoError(t, err)
-	assert.True(t, ok)
-	assert.NotNil(t, msg)
-	assert.Equal(t, int64(-1001), msg.ChatID)
-	assert.Contains(t, msg.Text, "Monthly participant ratings for March 2026")
-	assert.Contains(t, msg.Text, "1st: Alice with 14 point(s)")
+	assert.False(t, ok)
+	assert.Nil(t, msg)
 
 	mockStore.AssertExpectations(t)
 }
