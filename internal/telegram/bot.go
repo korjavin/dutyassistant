@@ -282,6 +282,11 @@ func (b *Bot) respond(chatID int64, response tgbotapi.Chattable, err error) {
 	if response != nil {
 		if _, err := b.api.Send(response); err != nil {
 			slog.Error(fmt.Sprintf("Error sending response: %v", err))
+			if grade, ok := response.(handlers.ReportGradeEdit); ok {
+				if _, err := b.api.Send(grade.Fallback); err != nil {
+					slog.Error(fmt.Sprintf("Error sending report grade notice: %v", err))
+				}
+			}
 		}
 	}
 }

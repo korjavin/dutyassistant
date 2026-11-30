@@ -240,7 +240,7 @@ func TestDailyReportFlow(t *testing.T) {
 	// The admin confirms: only Masha's score is saved, no group post yet.
 	resp, err = h.HandleReportCallback(callback(reportAdminTG, "rep_ok:"+strconvFormat(masha.ID)))
 	require.NoError(t, err)
-	edit := resp.(tgbotapi.EditMessageTextConfig)
+	edit := resp.(ReportGradeEdit)
 	assert.Contains(t, edit.Text, "Confirmed</b>: Masha gets 4")
 	// The score buttons stay, with the saved score marked, so it can be changed.
 	require.NotNil(t, edit.ReplyMarkup)
@@ -256,7 +256,7 @@ func TestDailyReportFlow(t *testing.T) {
 	// A second press keeps the score.
 	resp, err = h.HandleReportCallback(callback(reportAdminTG, "rep_ok:"+strconvFormat(masha.ID)))
 	require.NoError(t, err)
-	assert.Contains(t, resp.(tgbotapi.EditMessageTextConfig).Text, "Masha gets 4")
+	assert.Contains(t, resp.(ReportGradeEdit).Text, "Masha gets 4")
 
 	// Petya reports too; once he is confirmed, the group gets the summary.
 	env.analyzer.score = 5
@@ -282,7 +282,7 @@ func TestDailyReportFlow(t *testing.T) {
 	// The admin gives Petya an ear: the correction is posted again.
 	resp, err = h.HandleReportCallback(callback(reportAdminTG, "rep_set:"+strconvFormat(petya.ID)+":5e"))
 	require.NoError(t, err)
-	assert.Contains(t, resp.(tgbotapi.EditMessageTextConfig).Text, "Petya gets 5👂")
+	assert.Contains(t, resp.(ReportGradeEdit).Text, "Petya gets 5👂")
 	group = env.tg.messagesTo(reportGroupID)
 	require.Len(t, group, 2)
 	assert.Contains(t, group[1].Form.Get("text"), "Petya: 5e")
@@ -359,7 +359,7 @@ func TestDailyReport_FallbacksAndScoreButtons(t *testing.T) {
 	// Scores can't be given while the report is being written.
 	resp, err = h.HandleReportCallback(callback(reportAdminTG, "rep_set:"+strconvFormat(r.ID)+":4"))
 	require.NoError(t, err)
-	assert.Contains(t, resp.(tgbotapi.EditMessageTextConfig).Text, "still being written")
+	assert.Contains(t, resp.(ReportGradeEdit).Text, "still being written")
 
 	_, handled = h.HandleDailyReportMessage(privateMessage(reportMashaTG, "Подрался с братом"))
 	require.True(t, handled)
@@ -407,7 +407,7 @@ func TestDailyReport_FallbacksAndScoreButtons(t *testing.T) {
 	// The admin picks another score than the proposal.
 	resp, err = h.HandleReportCallback(callback(reportAdminTG, "rep_set:"+strconvFormat(r.ID)+":3"))
 	require.NoError(t, err)
-	assert.Contains(t, resp.(tgbotapi.EditMessageTextConfig).Text, "Masha gets 3")
+	assert.Contains(t, resp.(ReportGradeEdit).Text, "Masha gets 3")
 	ratings, err = env.store.GetCurrentMonthParticipantRatings(ctx, TimeNow())
 	require.NoError(t, err)
 	require.Len(t, ratings, 1)

@@ -28,6 +28,13 @@ type ReportAnalyzer interface {
 	AssessDailyReport(ctx context.Context, name, report, facts, rules string) (*llm.ReportAssessment, error)
 }
 
+// ReportGradeEdit carries a private notice with the grading outcome in case
+// Telegram cannot edit the original report message.
+type ReportGradeEdit struct {
+	tgbotapi.EditMessageTextConfig
+	Fallback tgbotapi.MessageConfig
+}
+
 const (
 	reportCallbackDone    = "rep_done"
 	reportCallbackApprove = "rep_ok"
@@ -209,41 +216,60 @@ func (h *Handlers) HandleReportCallback(q *tgbotapi.CallbackQuery) (tgbotapi.Cha
 		return nil, nil
 	}
 	action, rest, _ := strings.Cut(q.Data, ":")
-	idStr, scoreStr, _ := strings.Cut(rest, ":")
+	idStr, scoreStr, hasScore := strings.Cut(rest, ":")
 	reportID, err := strconv.ParseInt(idStr, 10, 64)
-	if err != nil {
+	if err != nil || reportID <= 0 || strconv.FormatInt(reportID, 10) != idStr {
 		return nil, nil
 	}
+	var score int
+	var hasEar bool
+	switch action {
+	case reportCallbackScore:
+		var ok bool
+		score, hasEar, ok = parseScoreButton(scoreStr)
+		if !ok {
+			return nil, nil
+		}
+	case reportCallbackDone, reportCallbackApprove, reportCallbackReject:
+		if hasScore {
+			return nil, nil
+		}
+	default:
+		return nil, nil
+	}
+	if action != reportCallbackDone && !h.IsAdmin(q.From.ID) {
+		return nil, nil
+	}
+
+	isGrade := action == reportCallbackScore || action == reportCallbackApprove
 	ctx := context.Background()
 	report, err := h.Store.GetDailyReportByID(ctx, reportID)
 	if err != nil {
 		slog.Error(fmt.Sprintf("[Report] Failed to load report %d: %v", reportID, err))
+		if isGrade {
+			return tgbotapi.NewMessage(q.From.ID, "Could not load the report. The score was not saved."), nil
+		}
 		return tgbotapi.NewMessage(q.Message.Chat.ID, genericErrorMessage), nil
 	}
 	if report == nil {
+		if isGrade {
+			return tgbotapi.NewMessage(q.From.ID, "This report is unavailable. The score was not saved."), nil
+		}
 		return nil, nil
 	}
 
-	if action == reportCallbackDone {
+	switch action {
+	case reportCallbackDone:
 		if q.From.ID != report.TelegramUserID {
 			return nil, nil
 		}
 		return h.submitReport(ctx, q, report), nil
-	}
-	if !h.IsAdmin(q.From.ID) {
-		return nil, nil // Ignore non-admin clicks silently
-	}
-	switch action {
 	case reportCallbackApprove:
 		if report.ProposedScore == 0 {
 			return h.reportEdit(q, report, "", ""), nil
 		}
 		return h.rateReport(ctx, q, report, report.ProposedScore, false), nil
 	case reportCallbackScore:
-		score, hasEar, ok := parseScoreButton(scoreStr)
-		if !ok {
-			return nil, nil
-		}
 		return h.rateReport(ctx, q, report, score, hasEar), nil
 	case reportCallbackReject:
 		return h.reportEdit(q, report, "\n\nPick a score below.", ""), nil
@@ -256,11 +282,10 @@ func parseScoreButton(s string) (score int, hasEar bool, ok bool) {
 	if s == "5e" {
 		return 5, true, true
 	}
-	score, err := strconv.Atoi(s)
-	if err != nil || score < 1 || score > 5 {
+	if len(s) != 1 || s[0] < '1' || s[0] > '5' {
 		return 0, false, false
 	}
-	return score, false, true
+	return int(s[0] - '0'), false, true
 }
 
 // submitReport finishes collecting and sends the report for assessment.
@@ -500,7 +525,7 @@ func formatReportForAdmin(report *store.DailyReport, footer string) string {
 
 // reportEdit re-renders the admin's report message with footer (HTML) and
 // the score buttons, current being the saved score ("" = none yet).
-func (h *Handlers) reportEdit(q *tgbotapi.CallbackQuery, report *store.DailyReport, footer, current string) tgbotapi.Chattable {
+func (h *Handlers) reportEdit(q *tgbotapi.CallbackQuery, report *store.DailyReport, footer, current string) tgbotapi.EditMessageTextConfig {
 	e := tgbotapi.NewEditMessageText(q.Message.Chat.ID, q.Message.MessageID, formatReportForAdmin(report, footer+h.feedbackHint(report)))
 	e.ParseMode = tgbotapi.ModeHTML
 	kb := reportScoreKeyboard(report, current)
@@ -508,23 +533,32 @@ func (h *Handlers) reportEdit(q *tgbotapi.CallbackQuery, report *store.DailyRepo
 	return e
 }
 
+func withReportGradeFallback(q *tgbotapi.CallbackQuery, edit tgbotapi.EditMessageTextConfig, text string) ReportGradeEdit {
+	return ReportGradeEdit{
+		EditMessageTextConfig: edit,
+		Fallback:              tgbotapi.NewMessage(q.From.ID, text),
+	}
+}
+
 // rateReport saves the admin's score for the report's participant and day
 // (the proposed one, or another picked with the buttons) and posts the day's
 // summary to the group once everyone is rated. Pressing another score
 // later changes it.
-func (h *Handlers) rateReport(ctx context.Context, q *tgbotapi.CallbackQuery, report *store.DailyReport, score int, hasEar bool) tgbotapi.Chattable {
+func (h *Handlers) rateReport(ctx context.Context, q *tgbotapi.CallbackQuery, report *store.DailyReport, score int, hasEar bool) ReportGradeEdit {
 	name := html.EscapeString(report.UserName)
 	date := report.ReportDate.Format("2006-01-02")
 	token := scoreToken(score, hasEar)
 
 	if report.Status == store.DailyReportCollecting {
-		return h.reportEdit(q, report, "\n\nThis report is still being written.", "")
+		edit := h.reportEdit(q, report, "\n\nThis report is still being written.", "")
+		return withReportGradeFallback(q, edit, fmt.Sprintf("%s's report for %s is still being written. The score was not saved.", report.UserName, date))
 	}
 	if !reportConfirmWindowOpen(report.ReportDate, TimeNow()) {
+		month := report.ReportDate.Format("January 2006")
 		e := tgbotapi.NewEditMessageText(q.Message.Chat.ID, q.Message.MessageID, formatReportForAdmin(report,
-			fmt.Sprintf("\n\n⌛ Too late: the results for %s are already published.", report.ReportDate.Format("January 2006"))))
+			fmt.Sprintf("\n\n⌛ Too late: the results for %s are already published.", month)))
 		e.ParseMode = tgbotapi.ModeHTML
-		return e
+		return withReportGradeFallback(q, e, fmt.Sprintf("Scoring is closed for %s. The score was not saved.", month))
 	}
 
 	h.ratingsMu.Lock()
@@ -533,7 +567,7 @@ func (h *Handlers) rateReport(ctx context.Context, q *tgbotapi.CallbackQuery, re
 	previous, err := h.dayRating(ctx, report.UserID, report.ReportDate)
 	if err != nil {
 		slog.Error(fmt.Sprintf("[Report] Failed to load the rating of report %d: %v", report.ID, err))
-		return h.reportEdit(q, report, "\n\n❌ Failed to save the score, please try again.", "")
+		return h.reportGradeSaveFailure(q, report, date)
 	}
 	err = h.Store.SaveParticipantRating(ctx, &store.ParticipantDailyRating{
 		ParticipantID:   report.UserID,
@@ -544,7 +578,7 @@ func (h *Handlers) rateReport(ctx context.Context, q *tgbotapi.CallbackQuery, re
 	})
 	if err != nil {
 		slog.Error(fmt.Sprintf("[Report] Failed to save the rating of report %d: %v", report.ID, err))
-		return h.reportEdit(q, report, "\n\n❌ Failed to save the score, please try again.", "")
+		return h.reportGradeSaveFailure(q, report, date)
 	}
 	if report.Status != store.DailyReportApproved {
 		if _, err := h.Store.SetDailyReportStatus(ctx, report.ID, report.Status, store.DailyReportApproved); err != nil {
@@ -556,7 +590,13 @@ func (h *Handlers) rateReport(ctx context.Context, q *tgbotapi.CallbackQuery, re
 		h.announceRatingsIfComplete(ctx, report.ReportDate)
 	}
 	shown := strings.Replace(token, "e", "👂", 1)
-	return h.reportEdit(q, report, fmt.Sprintf("\n\n✅ <b>Confirmed</b>: %s gets %s for %s. Tap another score to change it.", name, shown, date), token)
+	edit := h.reportEdit(q, report, fmt.Sprintf("\n\n✅ <b>Confirmed</b>: %s gets %s for %s. Tap another score to change it.", name, shown, date), token)
+	return withReportGradeFallback(q, edit, fmt.Sprintf("Saved %s for %s on %s.", shown, report.UserName, date))
+}
+
+func (h *Handlers) reportGradeSaveFailure(q *tgbotapi.CallbackQuery, report *store.DailyReport, date string) ReportGradeEdit {
+	edit := h.reportEdit(q, report, "\n\n❌ Failed to save the score, please try again.", "")
+	return withReportGradeFallback(q, edit, fmt.Sprintf("Could not save the score for %s on %s.", report.UserName, date))
 }
 
 // dayRating returns the participant's saved rating for date, or nil.
