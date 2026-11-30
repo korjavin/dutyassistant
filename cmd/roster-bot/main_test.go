@@ -18,18 +18,18 @@ func TestCronScheduleOmitsSundayChoreLeaderboard(t *testing.T) {
 
 	sunday := time.Date(2026, time.November, 29, 0, 0, 0, 0, loc)
 	entries := c.Entries()
-	nextRuns := make([]time.Time, 0, len(entries))
+	nextRuns := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		nextRuns = append(nextRuns, entry.Schedule.Next(sunday))
+		nextRuns = append(nextRuns, entry.Schedule.Next(sunday).Format(time.DateTime))
 	}
 
-	assert.ElementsMatch(t, []time.Time{
-		sunday.Add(time.Minute),                   // Recurring and scheduled chores
-		sunday.Add(7*time.Hour + 30*time.Minute),  // Duty assignment
-		sunday.Add(20 * time.Hour),                // Daily report requests
-		sunday.Add(20*time.Hour + 45*time.Minute), // Daily report finalization
-		sunday.Add(21 * time.Hour),                // Duty completion
-		sunday.Add(21 * time.Hour),                // Month-end participant ratings check
+	assert.ElementsMatch(t, []string{
+		"2026-11-29 00:01:00", // Recurring and scheduled chores
+		"2026-11-29 07:30:00", // Duty assignment
+		"2026-11-29 20:00:00", // Daily report requests
+		"2026-11-29 20:45:00", // Daily report finalization
+		"2026-11-29 21:00:00", // Duty completion
+		"2026-11-29 21:00:00", // Month-end participant ratings check
 	}, nextRuns)
 }
 
