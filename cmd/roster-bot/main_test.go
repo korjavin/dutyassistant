@@ -6,7 +6,32 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func TestCronScheduleOmitsSundayChoreLeaderboard(t *testing.T) {
+	// Registration happens without calling job dependencies or reading chore history.
+	c, err := newCron(nil, nil, nil, nil, nil, 1, -100123)
+	require.NoError(t, err)
+	loc := c.Location()
+	require.Equal(t, "Europe/Berlin", loc.String())
+
+	sunday := time.Date(2026, time.November, 29, 0, 0, 0, 0, loc)
+	entries := c.Entries()
+	nextRuns := make([]time.Time, 0, len(entries))
+	for _, entry := range entries {
+		nextRuns = append(nextRuns, entry.Schedule.Next(sunday))
+	}
+
+	assert.ElementsMatch(t, []time.Time{
+		sunday.Add(time.Minute),                   // Recurring and scheduled chores
+		sunday.Add(7*time.Hour + 30*time.Minute),  // Duty assignment
+		sunday.Add(20 * time.Hour),                // Daily report requests
+		sunday.Add(20*time.Hour + 45*time.Minute), // Daily report finalization
+		sunday.Add(21 * time.Hour),                // Duty completion
+		sunday.Add(21 * time.Hour),                // Month-end participant ratings check
+	}, nextRuns)
+}
 
 func TestCreateHTTPServer(t *testing.T) {
 	handler := http.NewServeMux()

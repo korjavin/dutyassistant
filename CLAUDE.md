@@ -6,7 +6,7 @@ This file contains project knowledge for AI agents and developers working on thi
 
 - `cmd/roster-bot/` - Main application entry point
 - `internal/telegram/handlers/` - Telegram bot command handlers
-- `internal/notification/` - Notification system for daily/weekly messages
+- `internal/notification/` - Telegram notifications and chore reminders
 - `internal/store/` - Database layer (SQLite)
 - `internal/http/` - Web interface handlers
 - `deployments/` - Docker and deployment configurations
@@ -119,7 +119,6 @@ The bot uses different message formats for channel announcements vs direct messa
 - Assignment: `🎯 <b>%s</b>: <i>%s</i>` (name, description)
 - Completion: `✅ <b>%s</b> completed: <i>%s</i>` (name, description)
 - Daily summary headers: `⚠️ Overdue chores:`, `🔴 Critical (3+d):`, `🟠 Overdue (1-2d):`, `🟢 Due today:`
-- Weekly stats: `N. Name — X done` (one line per user)
 
 **DM messages**: Can be more verbose and friendly with full sentences
 - Initial DM: Multi-line with congratulations and instructions
@@ -220,7 +219,7 @@ The bot uses SQLite with the following key tables:
 All scheduled operations use Europe/Berlin timezone:
 - Daily assignment: 07:30 AM
 - Daily completion: 21:00 PM
-- Weekly stats: Sunday 21:10 PM
+- Recurring and scheduled chores run every minute
 - Daily report requests: 20:00 PM (open and missing reports go to the admin at 20:45, to rate before 21:00)
 - Month-end rating winners: 21:00 PM on the last day
 
