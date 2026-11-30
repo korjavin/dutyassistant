@@ -51,17 +51,20 @@ func TestDelayedReportGrade(t *testing.T) {
 			wantEdit: "Failed to save the score", wantDM: "Could not save the score for Masha on 2026-10-24.",
 		},
 		{
-			name: "month end", monthEnd: true, wantEdit: "the results for October 2026 are already published",
+			name: "month end", monthEnd: true, wantEdit: "Scoring is closed for December 2026.",
 		},
 		{
 			name: "month end edit rejected", monthEnd: true, rejectEdit: true,
-			wantEdit: "the results for October 2026 are already published",
-			wantDM:   "Scoring is closed for October 2026. The score was not saved.",
+			wantEdit: "Scoring is closed for December 2026.",
+			wantDM:   "Scoring is closed for December 2026. The score was not saved.",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			env := newDelayedGradeTest(t, tt.monthEnd)
+			if tt.monthEnd {
+				env.now = time.Date(2027, time.January, 1, 20, 45, 0, 0, env.issued.Location())
+			}
 			if tt.failSave {
 				env.bot.handlers.Store = failingGradeSave{env.store}
 			}
@@ -110,6 +113,67 @@ func TestDelayedReportGrade(t *testing.T) {
 	}
 }
 
+func TestMonthEndGradeAndWinnersAnnouncement(t *testing.T) {
+	env := newDelayedGradeTest(t, true)
+	berlin := env.issued.Location()
+	first := func(hour, minute int) time.Time {
+		return time.Date(2027, time.January, 1, hour, minute, 0, 0, berlin)
+	}
+	send := env.bot.handlers.SendMonthlyRatingsWinnersAnnouncement
+	sent, err := send(time.Date(2026, time.December, 31, 21, 0, 0, 0, berlin))
+	require.NoError(t, err)
+	require.False(t, sent)
+	require.Empty(t, env.messagesTo(gradeGroup))
+
+	env.tap(gradeAdmin, env.approveButton) // Confirm the proposal after midnight.
+	require.Len(t, env.messagesTo(gradeGroup), 1)
+	assert.Contains(t, env.messagesTo(gradeGroup)[0], "Daily Ratings for 2026-12-31")
+	assert.Contains(t, env.messagesTo(gradeGroup)[0], "Masha: 3")
+
+	// An early January report can already have a grade by the participant reminder.
+	require.NoError(t, env.store.SaveParticipantRating(t.Context(), &store.ParticipantDailyRating{
+		ParticipantID: env.participant.ID, RatingDate: first(18, 30), Score: 4,
+	}))
+	env.now = first(18, 45)
+	requested, err := env.bot.handlers.SendDailyReportRequests(t.Context(), env.now)
+	require.NoError(t, err)
+	require.Equal(t, 1, requested)
+	env.now = first(20, 44)
+	env.tap(gradeAdmin, env.earButton) // Change the score just before finalization.
+	require.Len(t, env.messagesTo(gradeGroup), 2)
+	assert.Contains(t, env.messagesTo(gradeGroup)[1], "Monthly Standings (December 2026)")
+	assert.Contains(t, env.messagesTo(gradeGroup)[1], "Masha: 5e")
+
+	env.now = first(20, 45)
+	env.tap(gradeAdmin, env.button) // The edit removes the score buttons at the cutoff.
+	edits := env.requests["editMessageText"]
+	require.Len(t, edits, 3)
+	assert.Contains(t, edits[2].Get("text"), "Scoring is closed for December 2026.")
+	assert.Empty(t, edits[2].Get("reply_markup"))
+	sent, err = send(env.now)
+	require.NoError(t, err)
+	require.False(t, sent)
+	require.Len(t, env.messagesTo(gradeGroup), 2)
+
+	sent, err = send(first(21, 0))
+	require.NoError(t, err)
+	require.True(t, sent)
+	groupMessages := env.messagesTo(gradeGroup)
+	require.Len(t, groupMessages, 3)
+	assert.Contains(t, groupMessages[2], "Monthly participant ratings for December 2026")
+	assert.Contains(t, groupMessages[2], "1st: Masha with 5 point(s), 1 ear(s)")
+	assert.Contains(t, groupMessages[2], "5 point(s), 1 ear(s) across 1 rated day(s)")
+	assert.NotContains(t, groupMessages[2], "January 2027")
+
+	winner, granted, err := env.store.GetSviniyaMonthlyGrant(t.Context(), 2026, time.December)
+	require.NoError(t, err)
+	assert.True(t, granted)
+	assert.Equal(t, env.participant.ID, winner)
+	_, granted, err = env.store.GetSviniyaMonthlyGrant(t.Context(), 2027, time.January)
+	require.NoError(t, err)
+	assert.False(t, granted)
+}
+
 func TestReportGradeCallbackValidation(t *testing.T) {
 	env := newDelayedGradeTest(t, false)
 	id := strings.Split(env.button, ":")[1]
@@ -140,32 +204,29 @@ func TestReportGradeCallbackValidation(t *testing.T) {
 }
 
 type delayedGradeTest struct {
-	bot         *Bot
-	store       store.Store
-	participant *store.User
-	issued      time.Time
-	button      string
-	earButton   string
-	requests    map[string][]url.Values
-	rejectEdit  bool
+	bot           *Bot
+	store         store.Store
+	participant   *store.User
+	issued        time.Time
+	now           time.Time
+	approveButton string
+	button        string
+	earButton     string
+	requests      map[string][]url.Values
+	rejectEdit    bool
 }
 
 func newDelayedGradeTest(t *testing.T, monthEnd bool) *delayedGradeTest {
 	t.Helper()
 	berlin, err := time.LoadLocation("Europe/Berlin")
 	require.NoError(t, err)
-	windowDay := 24
+	issued := time.Date(2026, time.October, 24, 20, 45, 0, 0, berlin)
 	if monthEnd {
-		windowDay = 31
+		issued = time.Date(2026, time.December, 31, 20, 45, 0, 0, berlin)
 	}
-	issued := time.Date(2026, time.October, windowDay, 20, 45, 0, 0, berlin)
-	now := time.Date(2026, time.October, 25, 0, 15, 0, 0, berlin)
-	if monthEnd {
-		now = time.Date(2026, time.October, 31, 21, 0, 0, 0, berlin)
-	}
+	env := &delayedGradeTest{issued: issued, now: issued, requests: make(map[string][]url.Values)}
 	originalNow := handlers.TimeNow
-	clock := issued
-	handlers.TimeNow = func() time.Time { return clock }
+	handlers.TimeNow = func() time.Time { return env.now }
 	t.Cleanup(func() { handlers.TimeNow = originalNow })
 
 	dbPath := filepath.Join(t.TempDir(), "grades.db")
@@ -173,7 +234,7 @@ func newDelayedGradeTest(t *testing.T, monthEnd bool) *delayedGradeTest {
 	require.NoError(t, err)
 	participant := &store.User{TelegramUserID: 456, FirstName: "Masha", IsActive: true}
 	require.NoError(t, st.CreateUser(t.Context(), participant))
-	env := &delayedGradeTest{participant: participant, issued: issued, requests: make(map[string][]url.Values)}
+	env.participant = participant
 	api, err := tgbotapi.NewBotAPIWithClient("TOKEN", tgbotapi.APIEndpoint, &http.Client{Transport: commandsRoundTripFunc(env.telegramResponse)})
 	require.NoError(t, err)
 
@@ -188,7 +249,10 @@ func newDelayedGradeTest(t *testing.T, monthEnd bool) *delayedGradeTest {
 	var keyboard tgbotapi.InlineKeyboardMarkup
 	require.NoError(t, json.Unmarshal([]byte(messages[1].Get("reply_markup")), &keyboard))
 	rows := keyboard.InlineKeyboard
-	require.NotEmpty(t, rows)
+	require.Len(t, rows, 2)
+	require.NotEmpty(t, rows[0])
+	require.NotNil(t, rows[0][0].CallbackData)
+	env.approveButton = *rows[0][0].CallbackData
 	scores := rows[len(rows)-1]
 	require.Len(t, scores, 6)
 	require.NotNil(t, scores[4].CallbackData)
@@ -200,7 +264,7 @@ func newDelayedGradeTest(t *testing.T, monthEnd bool) *delayedGradeTest {
 	// Reopen persistent data and use a new handler, as after a restart.
 	env.store, err = sqlite.New(t.Context(), dbPath)
 	require.NoError(t, err)
-	clock = now
+	env.now = time.Date(issued.Year(), issued.Month(), issued.Day()+1, 0, 15, 0, 0, berlin)
 	fresh := handlers.NewWithAdminID(env.store, nil, gradeGroup, gradeAdmin, nil)
 	fresh.Bot = api
 	env.bot = &Bot{api: api, handlers: fresh, groupID: gradeGroup, ownerID: gradeAdmin}

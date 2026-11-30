@@ -9,6 +9,7 @@ import (
 	"github.com/korjavin/dutyassistant/internal/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 )
 
 func TestHandleRatingsCalendar_PopulatedMonth(t *testing.T) {
@@ -222,11 +223,11 @@ func TestFormatDailyAndMonthlySummary(t *testing.T) {
 	assert.Equal(t, expected, result)
 }
 
-func TestBuildMonthlyRatingsWinnersAnnouncement_LastDayFormatting(t *testing.T) {
+func TestBuildMonthlyRatingsWinnersAnnouncement_PreviousMonthFormatting(t *testing.T) {
 	mockStore := new(mocks.MockStore)
 	h := NewWithAdminID(mockStore, nil, -1001, 123, nil)
 
-	now := time.Date(2026, time.March, 31, 21, 0, 0, 0, time.UTC)
+	now := time.Date(2026, time.April, 1, 19, 0, 0, 0, time.UTC) // 21:00 Berlin
 	totals := []*store.ParticipantMonthlyTotal{
 		{ParticipantID: 10, ParticipantName: "Alice", TotalScore: 14, DaysRated: 4},
 		{ParticipantID: 11, ParticipantName: "Bob", TotalScore: 11, DaysRated: 4},
@@ -252,23 +253,36 @@ func TestBuildMonthlyRatingsWinnersAnnouncement_LastDayFormatting(t *testing.T) 
 	mockStore.AssertExpectations(t)
 }
 
-func TestBuildMonthlyRatingsWinnersAnnouncement_NotLastDaySkips(t *testing.T) {
+func TestBuildMonthlyRatingsWinnersAnnouncement_OnlyFirstEvening(t *testing.T) {
 	mockStore := new(mocks.MockStore)
 	h := NewWithAdminID(mockStore, nil, -1001, 123, nil)
 
-	msg, ok, err := h.BuildMonthlyRatingsWinnersAnnouncement(time.Date(2026, time.March, 30, 21, 0, 0, 0, time.UTC))
-	assert.NoError(t, err)
-	assert.False(t, ok)
-	assert.Nil(t, msg)
-
+	berlin, err := time.LoadLocation(ratingTimezoneName)
+	require.NoError(t, err)
+	for _, now := range []time.Time{
+		time.Date(2026, time.December, 31, 21, 0, 0, 0, berlin),
+		time.Date(2027, time.January, 1, 20, 45, 0, 0, berlin),
+		time.Date(2027, time.January, 1, 20, 59, 59, 0, berlin),
+		time.Date(2027, time.January, 2, 21, 0, 0, 0, berlin),
+	} {
+		msg, ok, err := h.BuildMonthlyRatingsWinnersAnnouncement(now.UTC())
+		assert.NoError(t, err, "%v", now)
+		assert.False(t, ok, "%v", now)
+		assert.Nil(t, msg, "%v", now)
+	}
 	mockStore.AssertNotCalled(t, "GetMonthlyParticipantTotals", mock.Anything, mock.Anything, mock.Anything)
 }
 
-func TestIsLastDayOfMonth(t *testing.T) {
-	assert.True(t, isLastDayOfMonth(time.Date(2026, time.February, 28, 12, 0, 0, 0, time.UTC)))
-	assert.True(t, isLastDayOfMonth(time.Date(2024, time.February, 29, 12, 0, 0, 0, time.UTC)))
-	assert.False(t, isLastDayOfMonth(time.Date(2026, time.March, 30, 12, 0, 0, 0, time.UTC)))
-	assert.True(t, isLastDayOfMonth(time.Date(2026, time.March, 31, 12, 0, 0, 0, time.UTC)))
+func TestBuildMonthlyRatingsWinnersAnnouncement_NoRatings(t *testing.T) {
+	mockStore := new(mocks.MockStore)
+	h := NewWithAdminID(mockStore, nil, -1001, 123, nil)
+	mockStore.On("GetMonthlyParticipantTotals", mock.Anything, 2026, time.December).Return(nil, nil).Once()
+
+	msg, ok, err := h.BuildMonthlyRatingsWinnersAnnouncement(time.Date(2027, time.January, 1, 20, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Contains(t, msg.Text, "No participant ratings were recorded for December 2026.")
+	mockStore.AssertExpectations(t)
 }
 
 func TestNormalizeRatingDate_UsesBerlinCalendarDay(t *testing.T) {
@@ -344,7 +358,7 @@ func TestBuildMonthlyRatingsWinnersAnnouncement_GrantsSviniyaToWinner(t *testing
 	mockStore := new(mocks.MockStore)
 	h := NewWithAdminID(mockStore, nil, -1001, 123, nil)
 
-	now := time.Date(2026, time.March, 31, 21, 0, 0, 0, time.UTC)
+	now := time.Date(2026, time.April, 1, 19, 0, 0, 0, time.UTC)
 	totals := []*store.ParticipantMonthlyTotal{
 		{ParticipantID: 10, ParticipantName: "Alice", TotalScore: 14, DaysRated: 4},
 		{ParticipantID: 11, ParticipantName: "Bob", TotalScore: 11, DaysRated: 4},
@@ -369,7 +383,7 @@ func TestBuildMonthlyRatingsWinnersAnnouncement_ToleratesStoreError(t *testing.T
 	mockStore := new(mocks.MockStore)
 	h := NewWithAdminID(mockStore, nil, -1001, 123, nil)
 
-	now := time.Date(2026, time.March, 31, 21, 0, 0, 0, time.UTC)
+	now := time.Date(2026, time.April, 1, 19, 0, 0, 0, time.UTC)
 	totals := []*store.ParticipantMonthlyTotal{
 		{ParticipantID: 10, ParticipantName: "Alice", TotalScore: 14, DaysRated: 4},
 		{ParticipantID: 11, ParticipantName: "Bob", TotalScore: 11, DaysRated: 4},
@@ -394,7 +408,7 @@ func TestBuildMonthlyRatingsWinnersAnnouncement_Idempotent(t *testing.T) {
 	mockStore := new(mocks.MockStore)
 	h := NewWithAdminID(mockStore, nil, -1001, 123, nil)
 
-	now := time.Date(2026, time.March, 31, 21, 0, 0, 0, time.UTC)
+	now := time.Date(2026, time.April, 1, 19, 0, 0, 0, time.UTC)
 	totals := []*store.ParticipantMonthlyTotal{
 		{ParticipantID: 10, ParticipantName: "Alice", TotalScore: 14, DaysRated: 4},
 		{ParticipantID: 11, ParticipantName: "Bob", TotalScore: 11, DaysRated: 4},

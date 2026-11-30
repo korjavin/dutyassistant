@@ -45,9 +45,10 @@ const (
 	// just shows the score buttons.
 	reportCallbackReject = "rep_no"
 
-	// ReportDeadline is when FinalizeDailyReports runs (cron in main.go):
-	// reports not sent by then go to the admin as they are, missing ones too.
-	ReportDeadline = "20:45"
+	// The Berlin time when FinalizeDailyReports runs and, on the first of
+	// the month, scoring closes for the previous month's reports.
+	ReportDeadlineHour   = 20
+	ReportDeadlineMinute = 45
 	// missingReportScore is proposed for a day without a report when the LLM
 	// can't assess it.
 	missingReportScore = 3
@@ -107,7 +108,7 @@ func (h *Handlers) reportRequestMessage(chatID int64, report *store.DailyReport)
 	}
 	text := "📝 Time for today's report of merits and failures!\n\n" +
 		"Tell me what you did today: what went well and what didn't. " + how + "\n" +
-		"When you're finished, press ✅ Done — please send it by " + ReportDeadline + ", the admin rates the day after that."
+		fmt.Sprintf("When you're finished, press ✅ Done — please send it by %02d:%02d, the admin rates the day after that.", ReportDeadlineHour, ReportDeadlineMinute)
 	msg := tgbotapi.NewMessage(chatID, text)
 	if report.Parts > 0 {
 		msg.Text += fmt.Sprintf("\n\nI already have %d part(s) of your report — add more or press ✅ Done.", report.Parts)
@@ -553,16 +554,17 @@ func (h *Handlers) rateReport(ctx context.Context, q *tgbotapi.CallbackQuery, re
 		edit := h.reportEdit(q, report, "\n\nThis report is still being written.", "")
 		return withReportGradeFallback(q, edit, fmt.Sprintf("%s's report for %s is still being written. The score was not saved.", report.UserName, date))
 	}
-	if !reportConfirmWindowOpen(report.ReportDate, TimeNow()) {
-		month := report.ReportDate.Format("January 2006")
-		e := tgbotapi.NewEditMessageText(q.Message.Chat.ID, q.Message.MessageID, formatReportForAdmin(report,
-			fmt.Sprintf("\n\n⌛ Too late: the results for %s are already published.", month)))
-		e.ParseMode = tgbotapi.ModeHTML
-		return withReportGradeFallback(q, e, fmt.Sprintf("Scoring is closed for %s. The score was not saved.", month))
-	}
-
 	h.ratingsMu.Lock()
 	defer h.ratingsMu.Unlock()
+
+	if !reportConfirmWindowOpen(report.ReportDate, TimeNow()) {
+		month := report.ReportDate.Format("January 2006")
+		closed := fmt.Sprintf("Scoring is closed for %s.", month)
+		e := tgbotapi.NewEditMessageText(q.Message.Chat.ID, q.Message.MessageID, formatReportForAdmin(report,
+			"\n\n⌛ "+closed))
+		e.ParseMode = tgbotapi.ModeHTML
+		return withReportGradeFallback(q, e, closed+" The score was not saved.")
+	}
 
 	previous, err := h.dayRating(ctx, report.UserID, report.ReportDate)
 	if err != nil {
@@ -614,15 +616,12 @@ func (h *Handlers) dayRating(ctx context.Context, participantID int64, date time
 	return nil, nil
 }
 
-// reportConfirmWindowOpen reports whether a score for date may still be
-// saved: until the month's winners are announced (21:00 on its last day).
+// reportConfirmWindowOpen keeps a month's reports gradable until the next
+// month's first daily report finalization.
 func reportConfirmWindowOpen(date, now time.Time) bool {
-	loc, err := time.LoadLocation(ratingTimezoneName)
-	if err != nil {
-		loc = time.UTC
-	}
-	d := normalizeRatingDate(date)
-	cutoff := time.Date(d.Year(), d.Month()+1, 0, 21, 0, 0, 0, loc)
+	loc := ratingLocation()
+	day := date.In(loc)
+	cutoff := time.Date(day.Year(), day.Month()+1, 1, ReportDeadlineHour, ReportDeadlineMinute, 0, 0, loc)
 	return now.Before(cutoff)
 }
 
